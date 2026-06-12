@@ -276,6 +276,11 @@ async function getAnswer(questionText) {
       body: JSON.stringify({ question: questionText }),
     });
 
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      throw new Error(`Unexpected response (${response.status}). Run with "npm run dev:vercel" locally, or redeploy to Vercel.`);
+    }
+
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || response.statusText);
     if (data.text) return data.text;
@@ -458,7 +463,7 @@ export default function App() {
         </div>
         {/* NAV */}
         <nav style={{ maxWidth: 1080, margin: "0 auto", padding: "0 20px", display: "flex", gap: 4 }}>
-          {[["map", "Sky Map"], ["planets", "Planets"], ["showers", "Meteor Showers"], ["stories", "Constellations"]].map(([k, l]) => (
+          {[["map", "Sky Map"], ["planets", "Planets"], ["showers", "Meteor Showers"]].map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)} style={{ background: "none", border: "none", borderBottom: `2px solid ${tab === k ? T.brass : "transparent"}`, color: tab === k ? T.parchment : T.muted, padding: "10px 12px", cursor: "pointer", font: `600 12px ${T.mono}`, letterSpacing: "0.08em", textTransform: "uppercase" }}>{l}</button>
           ))}
         </nav>
@@ -468,7 +473,6 @@ export default function App() {
         {tab === "map" && <MapTab {...{ viewTime, loc, offsetH, setOffsetH, limMag, setLimMag, showLines, setShowLines, showLabels, setShowLabels, showPlanets, setShowPlanets }} />}
         {tab === "planets" && <PlanetsTab viewTime={liveDate} loc={loc} />}
         {tab === "showers" && <ShowersTab now={liveDate} />}
-        {tab === "stories" && <StoriesTab />}
       </main>
       <ChatWidget />
     </div>
@@ -634,68 +638,3 @@ function ShowersTab({ now }) {
   );
 }
 
-function StoriesTab() {
-  const [q, setQ] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [story, setStory] = useState(null);
-  const [err, setErr] = useState(null);
-  const names = useMemo(() => Object.values(SKY.names).map(n => n[0]).sort(), []);
-
-  // NOTE for deploy: in the canvas preview this calls the built-in Anthropic endpoint (auth handled, no key).
-  // On Vercel, point STORY at your own serverless route that holds GROQ_API_KEY, same pattern as ReadTheRoom:
-  //   fetch('/api/story', { method:'POST', body: JSON.stringify({ name }) })  ->  Groq llama-3.3-70b-versatile
-  async function tell(name) {
-    if (!name.trim()) return;
-    setLoading(true); setErr(null); setStory(null);
-    const prompt = `You are a precise, vivid astronomy guide writing for an experienced amateur astronomer. For the constellation "${name}", return ONLY minified JSON, no markdown, with keys:
-"latin" (latin name), "myth" (2-3 sentence origin story or cultural meaning), "stars" (array of up to 4 objects {"name","note"} where note says what the star physically is in one phrase, e.g. red supergiant, binary, distance), "find" (2 sentences on how to locate it by star-hopping from a well known marker), "season" (best months and hemisphere). Keep total under 180 words. If the name is not a real constellation, set "myth" to a short note saying so.`;
-    try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 1000, messages: [{ role: "user", content: prompt }] })
-      });
-      const data = await res.json();
-      let text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("").trim();
-      text = text.replace(/```json|```/g, "").trim();
-      setStory(JSON.parse(text));
-    } catch { setErr("Could not reach the storyteller. In the live app this runs through your Groq serverless route."); }
-    setLoading(false);
-  }
-
-  return (
-    <div>
-      <Eyebrow>Constellation storyteller</Eyebrow>
-      <p style={{ fontFamily: T.serif, fontSize: 22, margin: "0 0 18px", maxWidth: 560, lineHeight: 1.4 }}>Name any of the 88 constellations and get its story, its real stars, and how to find it from where you stand.</p>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 24 }}>
-        <input list="cons" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === "Enter" && tell(q)} placeholder="Orion, Lyra, Scorpius…"
-          style={{ flex: "1 1 240px", background: T.ink2, border: `1px solid ${T.haze}`, borderRadius: 10, padding: "12px 14px", color: T.parchment, font: `15px ${T.sans}` }} />
-        <datalist id="cons">{names.map(n => <option key={n} value={n} />)}</datalist>
-        <button onClick={() => tell(q)} disabled={loading} style={{ background: T.brass, color: T.ink, border: "none", borderRadius: 10, padding: "12px 22px", cursor: "pointer", font: `600 14px ${T.sans}` }}>{loading ? "Reading the sky…" : "Tell the story"}</button>
-      </div>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 26 }}>
-        {["Orion", "Cassiopeia", "Lyra", "Scorpius", "Ursa Major", "Cygnus"].map(n => <button key={n} onClick={() => { setQ(n); tell(n); }} style={{ background: "none", border: `1px solid ${T.haze}`, color: T.muted, borderRadius: 20, padding: "6px 14px", cursor: "pointer", font: `12px ${T.sans}` }}>{n}</button>)}
-      </div>
-
-      {err && <div className="card" style={{ padding: 18, color: T.danger, font: `13px ${T.sans}` }}>{err}</div>}
-      {loading && <div className="card" style={{ padding: 30, textAlign: "center", color: T.muted, font: `13px ${T.mono}` }}>charting {q || "the constellation"}…</div>}
-      {story && !loading && (
-        <article className="card" style={{ padding: "26px 28px", maxWidth: 720 }}>
-          <div style={{ font: `12px ${T.mono}`, letterSpacing: "0.16em", textTransform: "uppercase", color: T.brass }}>{story.latin}</div>
-          <h2 style={{ fontFamily: T.serif, fontSize: 26, margin: "6px 0 14px", color: T.parchment }}>{q}</h2>
-          <p style={{ font: `15px/1.65 ${T.sans}`, color: T.parchment, marginTop: 0 }}>{story.myth}</p>
-          {story.stars?.length > 0 && <div style={{ margin: "20px 0" }}>
-            <div style={{ font: `600 11px ${T.mono}`, letterSpacing: "0.12em", textTransform: "uppercase", color: T.muted, marginBottom: 10 }}>Stars to know</div>
-            <div style={{ display: "grid", gap: 8 }}>{story.stars.map((s, i) => <div key={i} style={{ display: "flex", gap: 12, alignItems: "baseline" }}>
-              <span style={{ font: `600 14px ${T.serif}`, color: T.brass, minWidth: 110 }}>{s.name}</span>
-              <span style={{ font: `13.5px ${T.sans}`, color: T.muted }}>{s.note}</span></div>)}</div>
-          </div>}
-          <div style={{ display: "grid", gap: 16, gridTemplateColumns: "1fr 1fr", marginTop: 18 }} className="storymeta">
-            <div><div style={{ font: `600 11px ${T.mono}`, letterSpacing: "0.12em", textTransform: "uppercase", color: T.muted, marginBottom: 6 }}>How to find it</div><p style={{ font: `13.5px/1.6 ${T.sans}`, color: T.parchment, margin: 0 }}>{story.find}</p></div>
-            <div><div style={{ font: `600 11px ${T.mono}`, letterSpacing: "0.12em", textTransform: "uppercase", color: T.muted, marginBottom: 6 }}>Best seen</div><p style={{ font: `13.5px/1.6 ${T.sans}`, color: T.parchment, margin: 0 }}>{story.season}</p></div>
-          </div>
-          <style>{`@media (max-width:560px){ .storymeta{ grid-template-columns:1fr !important; } }`}</style>
-        </article>
-      )}
-    </div>
-  );
-}
